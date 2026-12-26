@@ -43,6 +43,7 @@ test('public reads, login and protected batch entries', async () => {
     assert.equal((await invoke('folders')).status, 200)
     assert.equal((await invoke('entries', 'POST', {})).status, 401)
     assert.equal((await invoke('media-delete', 'POST', { id: folder })).status, 401)
+    assert.equal((await invoke('purge-data', 'POST', { scope: 'all', confirmation: 'DELETE ALL DATA' })).status, 401)
     assert.equal((await invoke('login', 'POST', { name: 'Admin', code: 'wrong', password: 'test' })).status, 401)
     const login = await invoke('login', 'POST', { name: 'Admin', code: '1234', password: 'test' })
     assert.equal(login.status, 200)

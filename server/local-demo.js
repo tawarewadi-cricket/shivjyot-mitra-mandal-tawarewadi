@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { ownMoveUpdate } from './own-expenses.js'
 import { entryEditFields } from './entry-edit.js'
 import { localMediaRoute } from './local-media.js'
+import { localPurge } from './local-purge.js'
 
 const dir = resolve('.local-data')
 const photos = resolve(dir, 'photos')
@@ -151,6 +152,7 @@ export async function demoHandler(req, res) {
       return json(res, 200, { entries: [...latest('collection'), ...latest('expense')] })
     }
     if (!signedIn(req)) fail(401, 'Please sign in.')
+    if (resource === 'purge-data' && req.method === 'POST') return await localPurge(req, res, { body, UUID, fail, readStore, changeStore, json })
     if (resource === 'folders' && req.method === 'POST') {
       const input = await body(req)
       const folder = { id: randomUUID(), name: name(input.name, 'Folder name'), created_at: new Date().toISOString() }

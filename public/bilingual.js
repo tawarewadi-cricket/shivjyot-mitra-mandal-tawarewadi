@@ -10,11 +10,13 @@ const labels = {
   'Add entries': 'नोंदी जोडा',
   'Read list from photo': 'फोटोमधून यादी वाचा', 'Saved entries': 'जतन केलेल्या नोंदी',
   'Save entries': 'नोंदी जतन करा', 'Undo entries': 'नोंदी रद्द करा', 'Sign in': 'प्रवेश करा',
-  'Sign out': 'बाहेर पडा', 'Edit': 'बदला', 'Edit entry': 'नोंद बदला',
+  'Edit': 'बदला', 'Edit entry': 'नोंद बदला',
   'Save changes': 'बदल जतन करा', 'Cancel': 'रद्द करा', 'Move': 'स्थलांतर करा',
   'Move own expense': 'स्वखर्चाचे स्थलांतर करा', 'Move entry': 'नोंद स्थलांतरित करा',
   'Delete photo': 'फोटो हटवा', 'Delete video': 'व्हिडिओ हटवा', 'Remove photo': 'फोटो काढा',
   'Use this text for entry boxes': 'हा मजकूर नोंदींसाठी वापरा', 'Try again': 'पुन्हा प्रयत्न करा'
+  , 'Delete all data': 'सर्व डेटा हटवा', "Delete all folders' data": 'सर्व फोल्डरमधील डेटा हटवा',
+  'Delete folder data': 'फोल्डरमधील डेटा हटवा'
 }
 
 export function bilingual(root) {

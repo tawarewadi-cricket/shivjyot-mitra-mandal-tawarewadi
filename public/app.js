@@ -548,6 +548,72 @@ function renderPhotoPreview() {
   }
   target.append(img, remove)
 }
+function confirmPurge(scope, folder) {
+  const phrase = scope === 'all' ? 'DELETE ALL DATA' : 'DELETE FOLDER DATA'
+  const dialog = el('dialog', null, 'edit-dialog')
+  dialog.innerHTML = `
+    <form>
+      <h2>Delete all data</h2>
+      <p data-scope></p>
+      <p>This permanently deletes the folder or folders, their Collections, Expenses, Own Expenses and gallery photos/videos.</p>
+      <label>Type the confirmation phrase<input name="confirmation" autocomplete="off" required></label>
+      <p class="hint" data-phrase></p>
+      <p class="notice error" data-error hidden></p>
+      <div class="row"><button class="button danger" type="submit">Delete all data</button><button class="button secondary" type="button" data-cancel>Cancel</button></div>
+      <p class="hint" data-progress role="status"></p>
+    </form>`
+  const form = dialog.querySelector('form'), error = dialog.querySelector('[data-error]')
+  const cancel = dialog.querySelector('[data-cancel]'), submit = form.querySelector('[type=submit]')
+  dialog.querySelector('[data-scope]').textContent = scope === 'all' ? 'Scope: all folders and gallery memories.' : 'Scope: ' + folder.name
+  dialog.querySelector('[data-phrase]').textContent = 'Type ' + phrase + ' to confirm.'
+  let running = false, entries = 0, memories = 0, folders = 0
+  cancel.onclick = () => dialog.close()
+  dialog.addEventListener('cancel', event => { if (running) event.preventDefault() })
+  dialog.addEventListener('close', () => dialog.remove(), { once: true })
+  form.onsubmit = async event => {
+    event.preventDefault()
+    if (running) return
+    if (form.elements.confirmation.value !== phrase) { error.textContent = 'The confirmation phrase does not match.'; error.hidden = false; return }
+    running = true; submit.disabled = true; cancel.disabled = true; error.hidden = true
+    try {
+      while (true) {
+        const result = await api('purge-data', { scope, folder_id: folder?.id, confirmation: phrase })
+        entries += result.entries; memories += result.memories; folders += result.folders || 0
+        dialog.querySelector('[data-progress]').textContent = entries + ' entries, ' + memories + ' memories and ' + folders + ' folders deleted.'
+        if (result.done) break
+      }
+      dialog.close()
+      await loadFolders()
+      await refreshEntryViews()
+      render()
+      notify('Deleted ' + entries + ' entries, ' + memories + ' memories and ' + folders + ' folders.')
+    } catch (err) {
+      error.textContent = err.message + ' Deletion may be partial. Retry to continue.'; error.hidden = false
+      if (!dialog.isConnected) notify(err.message, true)
+    } finally { running = false; submit.disabled = false; cancel.disabled = false }
+  }
+  document.body.append(dialog); bilingual(dialog); dialog.showModal()
+}
+function setupPurgeControls() {
+  const select = app.querySelector('#purge-folder'), button = app.querySelector('#purge-folder-button')
+  let folders = [...state.folders]
+  const fill = () => {
+    select.replaceChildren(new Option('Select folder', ''))
+    for (const folder of folders) select.append(new Option(folder.name, folder.id))
+    button.disabled = true
+  }
+  fill()
+  api('media-folders').then(result => {
+    if (!select.isConnected) return
+    folders = result.folders; fill()
+  }).catch(() => {})
+  select.onchange = () => { button.disabled = !select.value }
+  button.onclick = () => {
+    const folder = folders.find(f => f.id === select.value)
+    if (folder) confirmPurge('folder', folder)
+  }
+  app.querySelector('#purge-all').onclick = () => confirmPurge('all')
+}
 function renderAdmin() {
   app.innerHTML = `
     <section class="section-head">
@@ -556,7 +622,7 @@ function renderAdmin() {
     </section>
     <div class="admin-grid">
       <section class="panel">
-        <h2>Create folder</h2>
+        <h2 data-no-translate>Create folder</h2>
         <form id="folder-form" class="row">
           <label>Folder name<input name="name" maxlength="100" required placeholder="e.g. Tournament 2026"></label>
           <button class="button" type="submit">Create folder</button>
@@ -605,7 +671,15 @@ function renderAdmin() {
         </form>
       </section>
       <section class="section"><div class="section-head"><h2>Saved entries</h2></div><div id="admin-tables"></div></section>
+      <section class="panel purge-panel">
+        <h2>Delete all data</h2>
+        <p class="muted">Permanently remove folders, account entries and gallery memories.</p>
+        <button type="button" class="button danger" id="purge-all">Delete all folders' data</button>
+        <div class="row"><label>Folder<select id="purge-folder"></select></label>
+          <button type="button" class="button danger" id="purge-folder-button">Delete folder data</button></div>
+      </section>
     </div>`
+  setupPurgeControls()
   const select = app.querySelector('#folder-select')
   if (!state.folders.length) select.append(new Option('Create a folder first', ''))
   for (const folder of state.folders) select.append(new Option(folder.name, folder.id))

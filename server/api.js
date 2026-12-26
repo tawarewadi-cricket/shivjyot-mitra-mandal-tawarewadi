@@ -2,6 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { ownMoveUpdate } from './own-expenses.js'
 import { entryEditFields } from './entry-edit.js'
 import { mediaRoute } from './media.js'
+import { purgeRoute } from './purge.js'
 
 const BUCKET = 'smmt-accounts-photos'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -134,6 +135,7 @@ export default async function handler(req, res) {
     if (method !== 'GET' && method !== 'POST') fail(405, 'Method not allowed.')
     if (method === 'POST') checkOrigin(req)
     const config = env()
+    if (resource === 'purge-data' && method === 'POST') return await purgeRoute(req, res, config, { admin, body, UUID, fail, db, request, json })
     if (resource?.startsWith('media-')) return await mediaRoute(req, res, resource, config, { db, list, request, body, json, fail, UUID, randomUUID, admin })
     if (resource === 'folders' && method === 'GET') {
       return json(res, 200, { folders: await list(config, 'smmt_folders', { select: 'id,name,created_at', order: 'created_at.desc,id.desc' }) })
