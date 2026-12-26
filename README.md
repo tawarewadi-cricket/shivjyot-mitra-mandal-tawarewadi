@@ -21,8 +21,19 @@ A separate public tournament accounts site with a private management page. Each 
 
 ## Local development
 
+For an offline local test, copy `.env.local-demo.example` to `.env`, fill in
+`ADMIN_NAME`, `ADMIN_SECRET_CODE` and `ADMIN_PASSWORD`, and keep
+`LOCAL_DEMO=1`. Run `npm run dev` and open http://localhost:3000.
+This mode stores entries and photos in `.local-data/` on your computer and
+does not call Supabase. Both `.env` and `.local-data/` are ignored by Git.
+The Vercel API uses the Supabase implementation; local demo credentials and
+data do not transfer to the live site.
+
+For a local test against Supabase instead, copy `.env.example` to `.env`
+and fill in the Supabase settings described above.
+
 Install Node.js 20 or later. Copy `.env.example` to `.env` and fill in the values. Run `npm run dev` and open http://localhost:3000. No package installation is needed. Run `npm test` for the mocked API test and `npm run build` to check required files.
 
 ## Notes
 
-Photos are optional JPG, PNG or WEBP files up to 2 MB. Photos and account entries are public. A login session expires when the Supabase access token expires; sign in again to continue. This project creates entries and displays them. Editing, deleting, and spreadsheet export are not included.
+Photos are optional JPG, PNG or WEBP files up to 2 MB. Photos and account entries are public. A login session expires when the Supabase access token expires; sign in again to continue. Admins can delete individual collection entries. Shared photo files are retained. Editing and spreadsheet export are not included.

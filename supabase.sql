@@ -11,14 +11,16 @@ create table if not exists public.smmt_folders (
 create table if not exists public.smmt_entries (
   id uuid primary key default gen_random_uuid(),
   folder_id uuid not null references public.smmt_folders(id),
-  category text not null check (category in ('collection', 'expense')),
+  category text not null check (category in ('collection', 'expense', 'own_expense')),
   name text not null check (char_length(name) between 1 and 100),
   amount numeric(12,2) not null check (amount > 0),
   entry_date date not null,
   description text check (char_length(description) <= 2000),
   photo_url text,
   batch_id uuid not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  constraint smmt_own_reason_check check (category <> 'own_expense' or
+    (description is not null and char_length(btrim(description)) between 1 and 1200))
 );
 
 create index if not exists smmt_entries_folder_date_idx

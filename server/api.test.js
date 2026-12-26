@@ -31,6 +31,8 @@ test('public reads, login and protected batch entries', async () => {
   globalThis.fetch = async (url, options) => {
     if (url.includes('/auth/v1/token')) return Response.json({ access_token: 'test-token', expires_in: 3600 })
     if (url.includes('/auth/v1/user')) return Response.json({ email: 'admin@example.com' })
+    if (options.method === 'DELETE') return Response.json([{ id: folder }])
+    if (options.method === 'PATCH') return Response.json([{ id: folder, name: 'Updated' }])
     if (options.method === 'POST') {
       writes.push(JSON.parse(options.body))
       return new Response(null, { status: 201 })
@@ -40,6 +42,7 @@ test('public reads, login and protected batch entries', async () => {
   try {
     assert.equal((await invoke('folders')).status, 200)
     assert.equal((await invoke('entries', 'POST', {})).status, 401)
+    assert.equal((await invoke('media-delete', 'POST', { id: folder })).status, 401)
     assert.equal((await invoke('login', 'POST', { name: 'Admin', code: 'wrong', password: 'test' })).status, 401)
     const login = await invoke('login', 'POST', { name: 'Admin', code: '1234', password: 'test' })
     assert.equal(login.status, 200)
@@ -56,5 +59,16 @@ test('public reads, login and protected batch entries', async () => {
     assert.equal(writes[0][1].description, 'Shared')
     assert.equal((await invoke('entries', 'POST', { ...payload, date: '2026-02-31' }, session)).status, 400)
     assert.equal((await invoke('entries', 'POST', { ...payload, items: [{ name: 'A', amount: '-1' }] }, session)).status, 400)
+    assert.equal((await invoke('entries', 'POST', { ...payload, category: 'own_expense', description: '' }, session)).status, 400)
+    assert.equal((await invoke('entries', 'POST', { ...payload, category: 'own_expense', description: 'Paid personally' }, session)).status, 201)
+    assert.equal((await invoke('delete-entry', 'POST', { id: folder })).status, 401)
+    assert.equal((await invoke('delete-entry', 'POST', { id: folder }, session)).status, 200)
+    assert.equal((await invoke('recent')).status, 200)
+    assert.equal((await invoke('update-entry', 'POST', { id: folder, name: 'Updated' })).status, 401)
+    assert.equal((await invoke('update-entry', 'POST', { id: folder, name: 'Updated' }, session)).status, 200)
+    assert.equal((await invoke('update-entry', 'POST', { id: folder, name: 'Updated', amount: '125.50', date: '2026-01-20', description: 'Reason' }, session)).status, 200)
+    assert.equal((await invoke('update-entry', 'POST', { id: folder, name: 'Updated', amount: '-1' }, session)).status, 400)
+    assert.equal((await invoke('update-entry', 'POST', { id: folder, name: 'Updated', date: '2026-02-31' }, session)).status, 400)
+    assert.equal((await invoke('update-entry', 'POST', { id: folder, name: ' ' }, session)).status, 400)
   } finally { globalThis.fetch = originalFetch }
 })

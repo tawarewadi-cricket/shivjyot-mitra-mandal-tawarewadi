@@ -1,4 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { ownMoveUpdate } from './own-expenses.js'
+import { entryEditFields } from './entry-edit.js'
+import { mediaRoute } from './media.js'
 
 const BUCKET = 'smmt-accounts-photos'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -131,6 +134,7 @@ export default async function handler(req, res) {
     if (method !== 'GET' && method !== 'POST') fail(405, 'Method not allowed.')
     if (method === 'POST') checkOrigin(req)
     const config = env()
+    if (resource?.startsWith('media-')) return await mediaRoute(req, res, resource, config, { db, list, request, body, json, fail, UUID, randomUUID, admin })
     if (resource === 'folders' && method === 'GET') {
       return json(res, 200, { folders: await list(config, 'smmt_folders', { select: 'id,name,created_at', order: 'created_at.desc,id.desc' }) })
     }
@@ -141,6 +145,14 @@ export default async function handler(req, res) {
         select: 'id,folder_id,category,name,amount,entry_date,description,photo_url,batch_id,created_at',
         folder_id: 'eq.' + folder, order: 'entry_date.desc,created_at.desc,id.desc'
       }) })
+    }
+    if (resource === 'recent' && method === 'GET') {
+      const recent = async (category) => db(config, 'smmt_entries?' + new URLSearchParams({
+        select: 'id,folder_id,category,name,amount,entry_date,description,photo_url,batch_id,created_at',
+        category: 'eq.' + category, order: 'entry_date.desc,created_at.desc,id.desc', limit: '5'
+      }))
+      const [collections, expenses] = await Promise.all([recent('collection'), recent('expense')])
+      return json(res, 200, { entries: [...collections, ...expenses] })
     }
     if (resource === 'login' && method === 'POST') {
       const input = await body(req)
@@ -178,13 +190,59 @@ export default async function handler(req, res) {
       })
       return json(res, 201, { folder: rows[0] })
     }
+    if (resource === 'delete-entry' && method === 'POST') {
+      await admin(req, config)
+      const input = await body(req)
+      if (!UUID.test(input.id || '')) fail(400, 'Invalid entry.')
+      const response = await request(config, '/rest/v1/smmt_entries?id=eq.' + input.id, {
+        method: 'DELETE', headers: { Prefer: 'return=representation' }
+      })
+      if (!response.ok) fail(502, 'Entry could not be deleted.')
+      const rows = await response.json()
+      if (!rows.length) fail(404, 'Entry not found.')
+      // A photo may be shared by a batch, so retain the stored file.
+      return json(res, 200, { ok: true })
+    }
+    if (resource === 'update-entry' && method === 'POST') {
+      await admin(req, config)
+      const input = await body(req)
+      if (!UUID.test(input.id || '')) fail(400, 'Invalid entry.')
+      const fields = entryEditFields(input)
+      if ('description' in fields && (!fields.description || fields.description.length > 1200)) {
+        const existing = await db(config, 'smmt_entries?id=eq.' + input.id + '&select=category')
+        if (!existing.length) fail(404, 'Entry not found.')
+        if (existing[0].category === 'own_expense') fail(400, 'Own expenses require a reason of up to 1200 characters.')
+      }
+      const response = await request(config, '/rest/v1/smmt_entries?id=eq.' + input.id, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
+        body: JSON.stringify(fields)
+      })
+      if (!response.ok) fail(502, 'Entry could not be updated.')
+      const rows = await response.json()
+      if (!rows.length) fail(404, 'Entry not found.')
+      return json(res, 200, { ok: true })
+    }
+    if (resource === 'move-own-expense' && method === 'POST') {
+      await admin(req, config)
+      const input = await body(req)
+      if (!UUID.test(input.id || '')) fail(400, 'Invalid entry.')
+      const rows = await db(config, 'smmt_entries?id=eq.' + input.id + '&select=id,name,category,description')
+      if (!rows.length) fail(404, 'Entry not found.')
+      const update = ownMoveUpdate(rows[0], input)
+      const changed = await db(config, 'smmt_entries?id=eq.' + input.id + '&category=eq.own_expense', {
+        method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(update)
+      })
+      if (!changed.length) fail(409, 'This entry has already been moved or deleted. Refresh the page.')
+      return json(res, 200, { ok: true })
+    }
     if (resource === 'entries' && method === 'POST') {
       await admin(req, config)
       const input = await body(req)
-      if (!UUID.test(input.folder_id || '') || !['collection', 'expense'].includes(input.category)) fail(400, 'Select a folder and category.')
+      if (!UUID.test(input.folder_id || '') || !['collection', 'expense', 'own_expense'].includes(input.category)) fail(400, 'Select a folder and category.')
       if (!validDate(input.date)) fail(400, 'Enter a valid date.')
       if (!Array.isArray(input.items) || !input.items.length || input.items.length > 100) fail(400, 'Enter 1–100 names.')
       if (input.description != null && (typeof input.description !== 'string' || input.description.length > 2000)) fail(400, 'Description is too long.')
+      if (input.category === 'own_expense' && (!input.description?.trim() || input.description.trim().length > 1200)) fail(400, 'Enter a reason for the personal expense (up to 1200 characters).')
       const batch = randomUUID()
       const rows = input.items.map(item => {
         const amount = String(item.amount ?? '')
