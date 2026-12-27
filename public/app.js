@@ -571,6 +571,7 @@ function confirmPurge(scope, folder) {
       <p>This permanently deletes the folder or folders, their Collections, Expenses, Own Expenses and gallery photos/videos.</p>
       <label>Type the confirmation phrase<input name="confirmation" autocomplete="off" required></label>
       <p class="hint" data-phrase></p>
+      <label data-code-field>Folder code<input name="code" type="password" autocomplete="off" maxlength="100"></label>
       <p class="notice error" data-error hidden></p>
       <div class="row"><button class="button danger" type="submit">Delete all data</button><button class="button secondary" type="button" data-cancel>Cancel</button></div>
       <p class="hint" data-progress role="status"></p>
@@ -579,6 +580,7 @@ function confirmPurge(scope, folder) {
   const cancel = dialog.querySelector('[data-cancel]'), submit = form.querySelector('[type=submit]')
   dialog.querySelector('[data-scope]').textContent = scope === 'all' ? 'Scope: all folders and gallery memories.' : 'Scope: ' + folder.name
   dialog.querySelector('[data-phrase]').textContent = 'Type ' + phrase + ' to confirm.'
+  if (scope === 'all') dialog.querySelector('[data-code-field]').remove()
   let running = false, entries = 0, memories = 0, folders = 0
   cancel.onclick = () => dialog.close()
   dialog.addEventListener('cancel', event => { if (running) event.preventDefault() })
@@ -587,6 +589,8 @@ function confirmPurge(scope, folder) {
     event.preventDefault()
     if (running) return
     if (form.elements.confirmation.value !== phrase) { error.textContent = 'The confirmation phrase does not match.'; error.hidden = false; return }
+    const code = form.elements.code?.value.trim()
+    if (code) folderCodes.set(folder.id, code)
     running = true; submit.disabled = true; cancel.disabled = true; error.hidden = true
     try {
       while (true) {
