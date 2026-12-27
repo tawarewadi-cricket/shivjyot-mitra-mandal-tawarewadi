@@ -11,7 +11,7 @@ export function mediaFolders(accounts = [], memories = []) {
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 export async function mediaRoute(req, res, resource, config, deps) {
-  const { db, list, request, body, json, fail, UUID, randomUUID, admin } = deps
+  const { db, list, request, body, json, fail, UUID, randomUUID, admin, guard } = deps
   const url = new URL(req.url, 'http://localhost')
   if (resource === 'media-folders' && req.method === 'GET') {
     const [accounts, memories] = await Promise.all([
@@ -64,8 +64,9 @@ export async function mediaRoute(req, res, resource, config, deps) {
     await admin(req, config)
     const input = await body(req)
     if (!UUID.test(input.id || '')) fail(400, 'Invalid media item.')
-    const rows = await db(config, 'smmt_media_items?id=eq.' + input.id + '&select=id,object_path')
+    const rows = await db(config, 'smmt_media_items?id=eq.' + input.id + '&select=id,folder_id,object_path')
     if (!rows.length) fail(404, 'Media item not found.')
+    await guard?.(req, config, rows[0].folder_id)
     const removed = await request(config, '/storage/v1/object/' + MEDIA_BUCKET, {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: [rows[0].object_path] })
     })

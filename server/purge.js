@@ -8,10 +8,12 @@ export function purgeScope(input, UUID, fail) {
 
 // Process one account batch and up to 50 memories per request.
 export async function purgeRoute(req, res, config, deps) {
-  const { admin, body, UUID, fail, db, request, json } = deps
+  const { admin, body, UUID, fail, db, request, json, guard } = deps
   await admin(req, config)
   const input = await body(req)
   const folder = purgeScope(input, UUID, fail)
+  if (folder) await guard?.(req, config, folder)
+  else if ((await db(config, 'smmt_folder_codes?select=folder_id&limit=1'))?.length) fail(403, 'Some folders have a code. Delete them one at a time.')
   const filter = folder ? '&folder_id=eq.' + folder : ''
   const first = await db(config, 'smmt_entries?select=batch_id,folder_id,photo_url&limit=1' + filter)
   const items = await db(config, 'smmt_media_items?select=id,object_path&limit=50' + filter)

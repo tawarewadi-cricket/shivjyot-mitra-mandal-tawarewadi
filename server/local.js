@@ -17,7 +17,7 @@ try {
 
 const files = new Map([
   ['/', 'index.html'], ['/index.html', 'index.html'],
-  ['/app.js', 'app.js'], ['/ocr.js', 'ocr.js'], ['/ledger-rows.js', 'ledger-rows.js'], ['/bilingual.js', 'bilingual.js'], ['/style.css', 'style.css']
+  ['/app.js', 'app.js'], ['/ocr.js', 'ocr.js'], ['/ledger-rows.js', 'ledger-rows.js'], ['/bilingual.js', 'bilingual.js'], ['/extras.js', 'extras.js'], ['/style.css', 'style.css']
 ])
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' }
 const demo = process.env.LOCAL_DEMO === '1'

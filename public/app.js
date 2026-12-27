@@ -1,3 +1,4 @@
+import { exportBar } from './extras.js'
 import { readListPhoto, parseList } from './ocr.js'
 import { bilingual } from './bilingual.js'
 
@@ -26,14 +27,25 @@ function el(tag, text, className) {
   if (className) node.className = className
   return node
 }
+const folderCodes = new Map()
 async function api(resource, data, query = {}) {
   const params = new URLSearchParams({ resource, ...query })
-  const response = await fetch('/api/index?' + params, data === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
-  })
-  const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(result.error || 'Request failed. Please try again.')
-  return result
+  let code = ''
+  for (;;) {
+    const response = await fetch('/api/index?' + params, data === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(code && { 'X-Folder-Code': encodeURIComponent(code) }) }, body: JSON.stringify(data)
+    })
+    const result = await response.json().catch(() => ({}))
+    if (response.ok) return result
+    if (result.needCode) {
+      const saved = folderCodes.get(result.needCode)
+      if (saved && saved !== code) { code = saved; continue }
+      folderCodes.delete(result.needCode)
+      code = (window.prompt((code ? 'Wrong code. ' : '') + 'Enter the code for this folder:') || '').trim()
+      if (code) { folderCodes.set(result.needCode, code); continue }
+    }
+    throw new Error(result.error || 'Request failed. Please try again.')
+  }
 }
 function notify(message, error = false) {
   state.message = message
@@ -303,6 +315,7 @@ function renderTables(target, home = false, recent = false) {
     target.append(el('p', 'No folder created yet.', 'empty'))
     return
   }
+  if (!recent) target.append(exportBar(state.folders.find(f => f.id === state.folder)?.name || 'folder', state.entries))
   const grid = el('div', null, 'tables')
   const categories = [['collection', 'Collections'], ['expense', 'Expenses']]
   if (!recent) categories.push(['own_expense', 'Own Expenses'])
@@ -625,6 +638,7 @@ function renderAdmin() {
         <h2 data-no-translate>Create folder</h2>
         <form id="folder-form" class="row">
           <label>Folder name<input name="name" maxlength="100" required placeholder="e.g. Tournament 2026"></label>
+          <label>Set code for folder<input name="code" required maxlength="100" autocomplete="off"></label>
           <button class="button" type="submit">Create folder</button>
         </form>
       </section>
@@ -798,7 +812,7 @@ function renderAdmin() {
     const form = event.currentTarget, button = form.querySelector('button')
     button.disabled = true
     try {
-      const { folder } = await api('folders', { name: new FormData(form).get('name') })
+      const { folder } = await api('folders', { name: new FormData(form).get('name'), code: new FormData(form).get('code') })
       await loadFolders()
       state.folder = folder.id
       await loadEntries()

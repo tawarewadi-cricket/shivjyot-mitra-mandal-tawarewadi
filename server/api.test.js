@@ -4,9 +4,8 @@ import handler from './api.js'
 
 Object.assign(process.env, {
   SUPABASE_URL: 'https://example.supabase.co',
-  SUPABASE_ANON_KEY: 'anon-test',
   SUPABASE_SERVICE_ROLE_KEY: 'service-test',
-  ADMIN_EMAIL: 'admin@example.com',
+  ADMIN_PASSWORD: 'test',
   ADMIN_NAME: 'Admin',
   ADMIN_SECRET_CODE: '1234'
 })
@@ -29,8 +28,6 @@ test('public reads, login and protected batch entries', async () => {
   const originalFetch = globalThis.fetch
   const writes = []
   globalThis.fetch = async (url, options) => {
-    if (url.includes('/auth/v1/token')) return Response.json({ access_token: 'test-token', expires_in: 3600 })
-    if (url.includes('/auth/v1/user')) return Response.json({ email: 'admin@example.com' })
     if (options.method === 'DELETE') return Response.json([{ id: folder }])
     if (options.method === 'PATCH') return Response.json([{ id: folder, name: 'Updated' }])
     if (options.method === 'POST') {
@@ -48,7 +45,8 @@ test('public reads, login and protected batch entries', async () => {
     const login = await invoke('login', 'POST', { name: 'Admin', code: '1234', password: 'test' })
     assert.equal(login.status, 200)
     assert.match(login.headers['Set-Cookie'], /HttpOnly/)
-    const session = 'smmt_session=test-token'
+    const session = login.headers['Set-Cookie'].split(';')[0]
+    assert.equal((await invoke('entries', 'POST', {}, 'smmt_session=9999999999999.fake')).status, 401)
     const payload = {
       folder_id: folder, category: 'collection', date: '2026-01-20',
       items: [{ name: 'A', amount: '100' }, { name: 'B', amount: '250.50' }],

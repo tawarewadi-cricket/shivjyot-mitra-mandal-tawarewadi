@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { ownMoveUpdate } from './own-expenses.js'
 import { entryEditFields } from './entry-edit.js'
 import { mediaRoute } from './media.js'
@@ -133,6 +133,22 @@ async function removeUpload(config, path) {
   } catch {}
 }
 
+const hashCode = (code, salt = randomBytes(16).toString('hex')) => salt + ':' + scryptSync(code, salt, 32).toString('hex')
+async function guard(req, config, folderId) {
+  if (!UUID.test(folderId || '')) return
+  const rows = await db(config, 'smmt_folder_codes?folder_id=eq.' + folderId + '&select=code_hash')
+  if (!rows?.length) return
+  let code = ''
+  try { code = decodeURIComponent(req.headers['x-folder-code'] || '') } catch {}
+  if (code && code.length <= 100 && equal(hashCode(code, rows[0].code_hash.split(':')[0]), rows[0].code_hash)) return
+  if (code) await new Promise(resolve => setTimeout(resolve, 1000))
+  throw Object.assign(new HttpError(403, 'Folder code is required or incorrect.'), { needCode: folderId })
+}
+async function guardEntry(req, config, id) {
+  const rows = await db(config, 'smmt_entries?id=eq.' + id + '&select=folder_id')
+  await guard(req, config, rows?.[0]?.folder_id)
+}
+
 export default async function handler(req, res) {
   try {
     const resource = new URL(req.url, 'http://localhost').searchParams.get('resource')
@@ -140,8 +156,8 @@ export default async function handler(req, res) {
     if (method !== 'GET' && method !== 'POST') fail(405, 'Method not allowed.')
     if (method === 'POST') checkOrigin(req)
     const config = env()
-    if (resource === 'purge-data' && method === 'POST') return await purgeRoute(req, res, config, { admin, body, UUID, fail, db, request, json })
-    if (resource?.startsWith('media-')) return await mediaRoute(req, res, resource, config, { db, list, request, body, json, fail, UUID, randomUUID, admin })
+    if (resource === 'purge-data' && method === 'POST') return await purgeRoute(req, res, config, { admin, body, UUID, fail, db, request, json, guard })
+    if (resource?.startsWith('media-')) return await mediaRoute(req, res, resource, config, { db, list, request, body, json, fail, UUID, randomUUID, admin, guard })
     if (resource === 'folders' && method === 'GET') {
       return json(res, 200, { folders: await list(config, 'smmt_folders', { select: 'id,name,created_at', order: 'created_at.desc,id.desc' }) })
     }
@@ -185,15 +201,24 @@ export default async function handler(req, res) {
       await admin(req, config)
       const input = await body(req)
       const name = cleanName(input.name, 'Folder name')
+      const code = typeof input.code === 'string' ? input.code.trim() : ''
+      if (!code || code.length > 100) fail(400, 'Set a folder code (1–100 characters).')
       const rows = await db(config, 'smmt_folders', {
         method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ name })
       })
+      try {
+        await db(config, 'smmt_folder_codes', { method: 'POST', body: JSON.stringify({ folder_id: rows[0].id, code_hash: hashCode(code) }) })
+      } catch (err) {
+        await db(config, 'smmt_folders?id=eq.' + rows[0].id, { method: 'DELETE' })
+        throw err
+      }
       return json(res, 201, { folder: rows[0] })
     }
     if (resource === 'delete-entry' && method === 'POST') {
       await admin(req, config)
       const input = await body(req)
       if (!UUID.test(input.id || '')) fail(400, 'Invalid entry.')
+      await guardEntry(req, config, input.id)
       const response = await request(config, '/rest/v1/smmt_entries?id=eq.' + input.id, {
         method: 'DELETE', headers: { Prefer: 'return=representation' }
       })
@@ -207,6 +232,7 @@ export default async function handler(req, res) {
       await admin(req, config)
       const input = await body(req)
       if (!UUID.test(input.id || '')) fail(400, 'Invalid entry.')
+      await guardEntry(req, config, input.id)
       const fields = entryEditFields(input)
       if ('description' in fields && (!fields.description || fields.description.length > 1200)) {
         const existing = await db(config, 'smmt_entries?id=eq.' + input.id + '&select=category')
@@ -226,6 +252,7 @@ export default async function handler(req, res) {
       await admin(req, config)
       const input = await body(req)
       if (!UUID.test(input.id || '')) fail(400, 'Invalid entry.')
+      await guardEntry(req, config, input.id)
       const rows = await db(config, 'smmt_entries?id=eq.' + input.id + '&select=id,name,category,description')
       if (!rows.length) fail(404, 'Entry not found.')
       const update = ownMoveUpdate(rows[0], input)
@@ -243,6 +270,7 @@ export default async function handler(req, res) {
       if (!Array.isArray(input.items) || !input.items.length || input.items.length > 100) fail(400, 'Enter 1–100 names.')
       if (input.description != null && (typeof input.description !== 'string' || input.description.length > 2000)) fail(400, 'Description is too long.')
       if (input.category === 'own_expense' && (!input.description?.trim() || input.description.trim().length > 1200)) fail(400, 'Enter a reason for the personal expense (up to 1200 characters).')
+      await guard(req, config, input.folder_id)
       const batch = randomUUID()
       const rows = input.items.map(item => {
         const amount = String(item.amount ?? '')
@@ -266,6 +294,6 @@ export default async function handler(req, res) {
     fail(404, 'Not found.')
   } catch (err) {
     if (res.headersSent) return res.end()
-    return json(res, err.status || 500, { error: err.status ? err.message : 'Request failed. Please try again.' })
+    return json(res, err.status || 500, { error: err.status ? err.message : 'Request failed. Please try again.', needCode: err.needCode })
   }
 }
