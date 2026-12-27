@@ -138,3 +138,22 @@ dialog button { border: 0; background: var(--navy); color: white; border-radius:
   .container { width: calc(100% - 24px); padding-top: 14px; }
   th, td { padding: 9px 7px; }
 }
+
+/* Phone and laptop layout fixes */
+.tables, .panel, .section, .container form { grid-template-columns: minmax(0, 1fr); }
+.tables > *, .panel, .table-wrap { min-width: 0; max-width: 100%; }
+.table-wrap { -webkit-overflow-scrolling: touch; }
+h1, h2, h3, .brand strong, .summary-card strong { overflow-wrap: break-word; }
+@media (max-width: 560px) {
+  .header-inner, nav { justify-content: center; }
+  nav { width: 100%; }
+  nav a { flex: 1; text-align: center; font-size: 14px; padding: 10px 8px; }
+  table { min-width: 540px; font-size: 13px; }
+  td { overflow-wrap: normal; word-break: normal; }
+  .description-cell { min-width: 140px; }
+  .folder-grid, .summary-grid { grid-template-columns: minmax(0, 1fr); }
+  .row > label { flex-basis: 100%; }
+  .row > .button { flex: 1 1 140px; }
+  input, select, textarea { font-size: 16px; }
+  .entry-row { grid-template-columns: minmax(0, 1fr) 90px 34px; }
+}
