@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { ownMoveUpdate } from './own-expenses.js'
 import { entryEditFields } from './entry-edit.js'
 import { mediaRoute } from './media.js'
@@ -16,12 +16,18 @@ const equal = (a, b) => {
   return timingSafeEqual(hash(a), hash(b))
 }
 const env = () => {
-  const { SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, ADMIN_EMAIL, ADMIN_NAME, ADMIN_SECRET_CODE } = process.env
-  if (![SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, ADMIN_EMAIL, ADMIN_NAME, ADMIN_SECRET_CODE].every(Boolean)) {
+  const required = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'ADMIN_NAME', 'ADMIN_SECRET_CODE', 'ADMIN_PASSWORD']
+  const missing = required.filter(key => !process.env[key])
+  if (missing.length) {
+    console.error('Missing environment variables:', missing.join(', '))
     fail(503, 'Site setup is incomplete. Please contact the administrator.')
   }
-  return { url: SUPABASE_URL.replace(/\/$/, ''), anon: SUPABASE_ANON_KEY, service: SUPABASE_SERVICE_ROLE_KEY, email: ADMIN_EMAIL, name: ADMIN_NAME, code: ADMIN_SECRET_CODE }
+  const [url, service, name, code, password] = required.map(key => process.env[key])
+  return { url: url.replace(/\/$/, ''), service, name, code, password }
 }
+const SESSION_SECONDS = 8 * 60 * 60
+const sign = (config, expires) => createHmac('sha256', JSON.stringify([config.service, config.name, config.code, config.password]))
+  .update(String(expires)).digest('base64url')
 const json = (res, status, data) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(JSON.stringify(data))
@@ -56,10 +62,10 @@ async function body(req) {
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
   catch { fail(400, 'Invalid JSON.') }
 }
-async function request(config, path, options = {}, token = config.service) {
+async function request(config, path, options = {}) {
   return fetch(config.url + path, {
     ...options,
-    headers: { apikey: token === config.service ? config.service : config.anon, Authorization: 'Bearer ' + token, ...options.headers },
+    headers: { apikey: config.service, Authorization: 'Bearer ' + config.service, ...options.headers },
     signal: AbortSignal.timeout(20000)
   })
 }
@@ -83,11 +89,10 @@ async function list(config, table, params) {
 async function admin(req, config) {
   const token = cookie(req)
   if (!token) fail(401, 'Please sign in.')
-  const response = await request(config, '/auth/v1/user', {}, token)
-  if (!response.ok) fail(401, 'Session expired. Please sign in again.')
-  const user = await response.json()
-  if (String(user.email || '').toLowerCase() !== config.email.toLowerCase()) fail(403, 'Admin access required.')
-  return token
+  const [expires, signature] = token.split('.')
+  if (!signature || !(Number(expires) > Date.now()) || !equal(signature, sign(config, expires))) {
+    fail(401, 'Session expired. Please sign in again.')
+  }
 }
 const cleanName = (value, label) => {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) fail(400, label + ' must be 1–100 characters.')
@@ -159,16 +164,13 @@ export default async function handler(req, res) {
     if (resource === 'login' && method === 'POST') {
       const input = await body(req)
       if (typeof input.name !== 'string' || typeof input.code !== 'string' || typeof input.password !== 'string' ||
-          input.password.length > 1024 || !equal(input.name.trim(), config.name) || !equal(input.code, config.code)) {
+          input.password.length > 1024 || !equal(input.name.trim(), config.name) || !equal(input.code, config.code) ||
+          !equal(input.password, config.password)) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
         fail(401, 'Invalid login details.')
       }
-      const response = await request(config, '/auth/v1/token?grant_type=password', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: config.email, password: input.password })
-      }, config.anon)
-      if (!response.ok) fail(401, 'Invalid login details or sign-in temporarily unavailable.')
-      const session = await response.json()
-      setCookie(res, session.access_token, Math.max(1, Number(session.expires_in || 3600) - 30))
+      const expires = Date.now() + SESSION_SECONDS * 1000
+      setCookie(res, expires + '.' + sign(config, expires), SESSION_SECONDS)
       return json(res, 200, { ok: true, name: config.name })
     }
     if (resource === 'session' && method === 'GET') {
@@ -176,10 +178,6 @@ export default async function handler(req, res) {
       catch (err) { if (err.status === 401 || err.status === 403) return json(res, 200, { signedIn: false }); throw err }
     }
     if (resource === 'logout' && method === 'POST') {
-      const token = cookie(req)
-      if (token) {
-        try { await request(config, '/auth/v1/logout?scope=local', { method: 'POST' }, token) } catch {}
-      }
       setCookie(res, '', 0)
       return json(res, 200, { ok: true })
     }
