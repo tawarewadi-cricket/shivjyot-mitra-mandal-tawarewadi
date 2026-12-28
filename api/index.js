@@ -1,1 +1,1 @@
-export { default } from '../server/api.js'
+export { default, config } from '../server/api.js'

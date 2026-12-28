@@ -35,43 +35,53 @@ export function exportBar(folder, entries) {
   return bar
 }
 
-// Camera buttons next to every photo/video file input
-async function shrink(file) {
-  if (!file.type.startsWith('image/') || file.size <= 1.8 * 1024 * 1024) return file
-  const image = await createImageBitmap(file)
-  const scale = Math.min(1, 1600 / Math.max(image.width, image.height))
-  const canvas = document.createElement('canvas')
-  canvas.width = image.width * scale; canvas.height = image.height * scale
-  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85))
-  return new File([blob], 'camera.jpg', { type: 'image/jpeg' })
-}
-function capture(input, accept) {
-  const camera = document.createElement('input')
-  camera.type = 'file'; camera.accept = accept; camera.setAttribute('capture', 'environment')
-  camera.onchange = async () => {
-    if (!camera.files[0]) return
-    const transfer = new DataTransfer()
-    transfer.items.add(await shrink(camera.files[0]))
-    input.files = transfer.files
-    input.dispatchEvent(new Event('change', { bubbles: true }))
-  }
-  camera.click()
-}
-function addCameraButtons() {
-  for (const input of document.querySelectorAll('input[type=file]:not([data-camera])')) {
-    input.dataset.camera = '1'
-    const bar = document.createElement('div')
-    bar.className = 'row'
-    const options = [['📷 Take photo', 'image/*']]
-    if (input.accept.includes('video')) options.push(['🎥 Record video', 'video/*'])
-    for (const [text, accept] of options) {
-      const button = document.createElement('button')
-      button.type = 'button'; button.className = 'button secondary'; button.textContent = text
-      button.onclick = () => capture(input, accept)
-      bar.append(button)
+// Show/hide eye button for every password box
+function addEyes() {
+  for (const input of document.querySelectorAll('input[type=password]:not([data-eye])')) {
+    input.dataset.eye = '1'
+    const wrap = document.createElement('span')
+    wrap.className = 'eye-wrap'
+    input.before(wrap)
+    const button = document.createElement('button')
+    button.type = 'button'; button.textContent = '👁'
+    const update = () => {
+      const shown = input.type === 'text'
+      button.setAttribute('aria-label', shown ? 'Hide' : 'Show')
+      button.setAttribute('aria-pressed', String(shown))
     }
-    ;(input.closest('label') || input).after(bar)
+    button.onclick = () => { input.type = input.type === 'password' ? 'text' : 'password'; update() }
+    update()
+    wrap.append(input, button)
   }
 }
-new MutationObserver(addCameraButtons).observe(document.body, { childList: true, subtree: true })
+async function addHistory() {
+  const anchor = document.querySelector('#purge-folder')?.closest('section, .panel')
+  if (!anchor || document.querySelector('#delete-history')) return
+  const box = document.createElement('section')
+  box.id = 'delete-history'; box.className = 'panel'
+  const add = (parent, tag, text) => { const node = document.createElement(tag); node.textContent = text || ''; parent.append(node); return node }
+  add(box, 'h2', 'Delete history')
+  anchor.before(box)
+  try {
+    const response = await fetch('/api/index?resource=history')
+    if (!response.ok) throw new Error()
+    const { items = [] } = await response.json()
+    if (!items.length) add(box, 'p', 'No deleted entries.')
+    for (const item of items) {
+      const row = add(box, 'div'); row.className = 'row'
+      const entry = item.data
+      add(row, 'p', entry.name + ' · ₹' + entry.amount + ' · ' + entry.category.replace('_', ' ') + ' · ' + entry.entry_date +
+        ' — deleted by ' + item.deleted_by + ', ' + new Date(item.deleted_at).toLocaleString('en-IN'))
+      const button = add(row, 'button', 'Recover'); button.type = 'button'; button.className = 'button secondary'
+      button.onclick = async () => {
+        button.disabled = true
+        const result = await fetch('/api/index?resource=recover-entry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) })
+        if (result.ok) return location.reload()
+        button.disabled = false
+        window.alert((await result.json().catch(() => ({}))).error || 'Recover failed.')
+      }
+    }
+  } catch { add(box, 'p', 'History could not be loaded.') }
+}
+new MutationObserver(addHistory).observe(document.body, { childList: true, subtree: true })
+new MutationObserver(addEyes).observe(document.body, { childList: true, subtree: true })

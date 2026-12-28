@@ -27,7 +27,13 @@ async function invoke(resource, method = 'GET', body, cookie = '') {
 test('public reads, login and protected batch entries', async () => {
   const originalFetch = globalThis.fetch
   const writes = []
+  let sid
   globalThis.fetch = async (url, options) => {
+    if (url.includes('smmt_sessions')) {
+      if (options.method === 'POST') { sid = JSON.parse(options.body).sid; return new Response(null, { status: 201 }) }
+      return Response.json(new URL(url).searchParams.get('sid') === 'eq.' + sid ? [{ sid }] : [])
+    }
+    if (url.includes('smmt_entries') && url.includes('select=*')) return Response.json([{ id: folder, folder_id: folder }])
     if (options.method === 'DELETE') return Response.json([{ id: folder }])
     if (options.method === 'PATCH') return Response.json([{ id: folder, name: 'Updated' }])
     if (options.method === 'POST') {
@@ -42,11 +48,14 @@ test('public reads, login and protected batch entries', async () => {
     assert.equal((await invoke('media-delete', 'POST', { id: folder })).status, 401)
     assert.equal((await invoke('purge-data', 'POST', { scope: 'all', confirmation: 'DELETE ALL DATA' })).status, 401)
     assert.equal((await invoke('login', 'POST', { name: 'Admin', code: 'wrong', password: 'test' })).status, 401)
-    const login = await invoke('login', 'POST', { name: 'Admin', code: '1234', password: 'test' })
+    const login = await invoke('login', 'POST', { username: 'Ravi', name: 'Admin', code: '1234', password: 'test' })
     assert.equal(login.status, 200)
     assert.match(login.headers['Set-Cookie'], /HttpOnly/)
     const session = login.headers['Set-Cookie'].split(';')[0]
     assert.equal((await invoke('entries', 'POST', {}, 'smmt_session=9999999999999.fake')).status, 401)
+    const second = await invoke('login', 'POST', { username: 'ravi', name: 'Admin', code: '1234', password: 'test' })
+    assert.equal((await invoke('entries', 'POST', {}, session)).status, 401)
+    sid = JSON.parse(Buffer.from(session.split('=')[1].split('.')[0], 'base64url')).s
     const payload = {
       folder_id: folder, category: 'collection', date: '2026-01-20',
       items: [{ name: 'A', amount: '100' }, { name: 'B', amount: '250.50' }],

@@ -157,3 +157,8 @@ h1, h2, h3, .brand strong, .summary-card strong { overflow-wrap: break-word; }
   input, select, textarea { font-size: 16px; }
   .entry-row { grid-template-columns: minmax(0, 1fr) 90px 34px; }
 }
+
+.eye-wrap { display: block; position: relative; }
+.eye-wrap input { width: 100%; padding-right: 48px; }
+.eye-wrap button { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 8px 10px; font-size: 18px; cursor: pointer; opacity: .55; }
+.eye-wrap button[aria-pressed="true"] { opacity: 1; background: #e8eef3; border-radius: 6px; }

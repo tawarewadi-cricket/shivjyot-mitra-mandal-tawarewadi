@@ -8,7 +8,7 @@ import { serveLocalMedia } from './local-media.js'
 try {
   const env = await readFile('.env', 'utf8')
   for (const line of env.split(/\r?\n/)) {
-    const match = line.match(/^([A-Z_]+)=(.*)$/)
+    const match = line.match(/^\uFEFF?\s*([A-Z_]+)\s*=(.*)$/)
     if (match && !process.env[match[1]]) {
       process.env[match[1]] = match[2].trim().replace(/^(['"])(.*)\1$/, '$2')
     }
@@ -21,6 +21,7 @@ const files = new Map([
 ])
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' }
 const demo = process.env.LOCAL_DEMO === '1'
+console.log('GEMINI_API_KEY: ' + (process.env.GEMINI_API_KEY ? 'found' : 'NOT FOUND in ' + resolve('.env')))
 createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname
   if (path === '/api/index') return (demo ? demoHandler : handler)(req, res)

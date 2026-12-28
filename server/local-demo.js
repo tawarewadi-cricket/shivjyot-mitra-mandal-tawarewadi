@@ -1,3 +1,4 @@
+import { readList } from './read-list.js'
 // Used only by server/local.js when LOCAL_DEMO=1. The Vercel API never imports this module.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
@@ -119,6 +120,10 @@ export async function demoHandler(req, res) {
     }
     const url = new URL(req.url, 'http://localhost')
     const resource = url.searchParams.get('resource')
+    if (resource === 'read-list' && req.method === 'POST') {
+      if (!signedIn(req)) fail(401, 'Please sign in.')
+      return json(res, 200, await readList(await body(req)))
+    }
     if (resource?.startsWith('media-')) return await localMediaRoute(req, res, resource, { readStore, changeStore, body, json, fail, UUID, signedIn })
     if (resource === 'session' && req.method === 'GET') {
       return json(res, 200, { signedIn: signedIn(req), name: signedIn(req) ? ADMIN_NAME : undefined })

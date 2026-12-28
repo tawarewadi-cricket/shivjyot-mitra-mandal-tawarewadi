@@ -27,6 +27,45 @@ function el(tag, text, className) {
   if (className) node.className = className
   return node
 }
+async function photoForReading(file) {
+  const image = await createImageBitmap(file)
+  const scale = Math.min(1, 2000 / Math.max(image.width, image.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale)
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/jpeg', 0.85)
+}
+// Bigger, grey, shadow-free and without long ruled lines, so OCR reads better.
+async function cleanForOcr(file) {
+  const image = await createImageBitmap(file)
+  const scale = Math.min(2, 2200 / Math.max(image.width, image.height))
+  const canvas = document.createElement('canvas')
+  const width = canvas.width = Math.round(image.width * scale)
+  const height = canvas.height = Math.round(image.height * scale)
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  context.drawImage(image, 0, 0, width, height)
+  const original = context.getImageData(0, 0, width, height)
+  context.filter = 'blur(20px)'
+  context.drawImage(image, 0, 0, width, height)
+  const background = context.getImageData(0, 0, width, height).data
+  const pixels = original.data
+  const grey = (data, i) => 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]
+  for (let i = 0; i < pixels.length; i += 4) {
+    const level = grey(pixels, i) / Math.max(1, grey(background, i))
+    pixels[i] = pixels[i + 1] = pixels[i + 2] = Math.max(0, Math.min(255, (level - 0.55) * 640))
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0, start = 0; x <= width; x++) {
+      if (x < width && pixels[(y * width + x) * 4] < 200) continue
+      if (x - start > width * 0.2) for (let k = start; k < x; k++) pixels.fill(255, (y * width + k) * 4, (y * width + k) * 4 + 3)
+      start = x + 1
+    }
+  }
+  context.filter = 'none'
+  context.putImageData(original, 0, 0)
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+  return new File([blob], 'list.png', { type: 'image/png' })
+}
 const folderCodes = new Map()
 async function api(resource, data, query = {}) {
   const params = new URLSearchParams({ resource, ...query })
@@ -474,18 +513,21 @@ function renderLogin() {
     <section class="panel login">
       <div class="eyebrow" style="color:#855715">Management</div>
       <h1>Admin login</h1>
-      <form id="login-form">
-        <label>Admin name<input name="name" autocomplete="username" required maxlength="100"></label>
-        <label>Secret code<input name="code" type="password" autocomplete="off" required maxlength="128"></label>
-        <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+      <form autocomplete="off" id="login-form">
+        <label>Admin name<input autocomplete="off" readonly data-nosave name="name" required maxlength="100"></label>
+        <label>User Name<input autocomplete="off" readonly data-nosave name="username" required maxlength="50"></label>
+        <label>Secret code<input autocomplete="off" readonly data-nosave name="code" type="password" required maxlength="128"></label>
+        <label>Password<input autocomplete="new-password" readonly data-nosave name="password" type="password" required maxlength="1024"></label>
         <button class="button" type="submit">Sign in</button>
       </form>
     </section>`
+  // Inputs stay read-only until tapped, so the browser does not fill in the last user's login.
+  app.querySelectorAll('[data-nosave]').forEach(input => { input.onfocus = () => input.removeAttribute('readonly') })
   app.querySelector('form').onsubmit = async (event) => {
     event.preventDefault()
     const form = event.currentTarget
     const values = Object.fromEntries(new FormData(form))
-    const button = form.querySelector('button')
+    const button = form.querySelector('button:not([aria-pressed])')
     button.disabled = true
     try {
       await api('login', values)
@@ -669,7 +711,7 @@ function renderAdmin() {
               <label>Photo text<textarea id="scan-text"></textarea></label>
               <button class="button secondary" type="button" id="apply-scan">Use this text for entry boxes</button>
             </details>
-            <p class="hint">First use downloads OCR language files from the internet. Handwriting may need corrections.</p>
+            <p class="hint">Photo is read by Google Gemini first. If its free limit ends or it fails, OCR in your browser is used. Always check names and amounts.</p>
           </div>
           <label>Enter multiple names
             <textarea id="names" maxlength="11000" placeholder="Enter one name or item per line"></textarea>
@@ -734,6 +776,10 @@ function renderAdmin() {
     scanStatus.textContent = rows.length + ' rows filled. Check every name and amount before saving.'
   }
   app.querySelector('#apply-scan').onclick = applyScan
+  const showScanTotal = note => {
+    const total = parseList(scanText.value).reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+    scanStatus.textContent = note + ' ' + scanStatus.textContent + ' Total: ₹' + total + ' (match it with the total in the photo).'
+  }
   scanInput.onchange = async () => {
     const file = scanInput.files[0]
     if (!file) return
@@ -746,10 +792,23 @@ function renderAdmin() {
     saveButton.disabled = true
     app.querySelector('#undo-entries').disabled = true
     scanReview.hidden = true
-    scanStatus.textContent = 'Loading OCR…'
+    scanStatus.textContent = 'Reading the photo with Google Gemini…'
+    let why = ''
     try {
-      const result = await readListPhoto(file, 'mixed', (status, progress) => {
-        scanStatus.textContent = status + ' ' + Math.round((progress || 0) * 100) + '%'
+      const ai = await api('read-list', { image: await photoForReading(file) }).catch(err => ({ fallback: 'error', detail: err.message }))
+      if (!scanInput.isConnected) return
+      if (ai.items?.length) {
+        scanText.value = ai.items.map(item => item.name + (item.amount ? ' - ' + item.amount : '')).join('\n')
+        scanReview.hidden = false
+        applyScan()
+        showScanTotal('Read by Google Gemini.')
+        return
+      }
+      why = ai.fallback === 'limit' ? 'Gemini free limit reached. ' : ai.fallback === 'nokey' ? 'Gemini key is not set. ' : 'Gemini could not read the photo' + (ai.detail ? ' (' + ai.detail + ')' : '') + '. '
+      why += 'Read with OCR instead. Please check carefully.'
+      scanStatus.textContent = 'Loading OCR…'
+      const result = await readListPhoto(await cleanForOcr(file), 'mixed', (status, progress) => {
+        scanStatus.textContent = why + ' ' + status + ' ' + Math.round((progress || 0) * 100) + '%'
       })
       if (!scanInput.isConnected) return
       scanText.value = result.text
@@ -757,8 +816,9 @@ function renderAdmin() {
       if (!result.text.trim()) scanStatus.textContent = 'No text found. Try a clearer photo.'
       else if (result.paired) applyScan()
       else scanStatus.textContent = 'Could not reliably match rows. Review the text, put each name and amount on one line, then fill.'
+      showScanTotal(why)
     } catch (err) {
-      scanStatus.textContent = 'Photo reading failed. Check internet access or enter names manually.'
+      scanStatus.textContent = why + ' Photo reading failed. Check internet access or enter names manually.'
     } finally {
       scanInput.disabled = false
       saveButton.disabled = false
@@ -813,7 +873,7 @@ function renderAdmin() {
   }
   app.querySelector('#folder-form').onsubmit = async (event) => {
     event.preventDefault()
-    const form = event.currentTarget, button = form.querySelector('button')
+    const form = event.currentTarget, button = form.querySelector('button:not([aria-pressed])')
     button.disabled = true
     try {
       const { folder } = await api('folders', { name: new FormData(form).get('name'), code: new FormData(form).get('code') })

@@ -1,3 +1,4 @@
+import { readList } from './read-list.js'
 import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { ownMoveUpdate } from './own-expenses.js'
 import { entryEditFields } from './entry-edit.js'
@@ -22,7 +23,7 @@ const env = () => {
     console.error('Missing environment variables:', missing.join(', '))
     fail(503, 'Site setup is incomplete. Please contact the administrator.')
   }
-  const [url, service, name, code, password] = required.map(key => process.env[key])
+  const [url, service, name, code, password] = required.map(key => process.env[key].trim())
   return { url: url.replace(/\/$/, ''), service, name, code, password }
 }
 const SESSION_SECONDS = 8 * 60 * 60
@@ -86,13 +87,22 @@ async function list(config, table, params) {
     if (page.length < 500) return rows
   }
 }
+function readToken(req, config) {
+  const [payload, signature] = (cookie(req) || '').split('.')
+  if (!signature || !equal(signature, sign(config, payload))) return null
+  try {
+    const session = JSON.parse(Buffer.from(payload, 'base64url').toString())
+    return session.e > Date.now() ? session : null
+  } catch { return null }
+}
+const sessionFilter = session => 'smmt_sessions?' + new URLSearchParams({ username: 'eq.' + session.u, sid: 'eq.' + session.s })
 async function admin(req, config) {
-  const token = cookie(req)
-  if (!token) fail(401, 'Please sign in.')
-  const [expires, signature] = token.split('.')
-  if (!signature || !(Number(expires) > Date.now()) || !equal(signature, sign(config, expires))) {
-    fail(401, 'Session expired. Please sign in again.')
+  if (!cookie(req)) fail(401, 'Please sign in.')
+  const session = readToken(req, config)
+  if (!session || !(await db(config, sessionFilter(session) + '&select=sid'))?.length) {
+    fail(401, 'Session ended (expired, or this user signed in on another device). Please sign in again.')
   }
+  return session.u
 }
 const cleanName = (value, label) => {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) fail(400, label + ' must be 1–100 characters.')
@@ -149,6 +159,8 @@ async function guardEntry(req, config, id) {
   await guard(req, config, rows?.[0]?.folder_id)
 }
 
+export const config = { maxDuration: 60 }
+
 export default async function handler(req, res) {
   try {
     const resource = new URL(req.url, 'http://localhost').searchParams.get('resource')
@@ -179,14 +191,27 @@ export default async function handler(req, res) {
     }
     if (resource === 'login' && method === 'POST') {
       const input = await body(req)
-      if (typeof input.name !== 'string' || typeof input.code !== 'string' || typeof input.password !== 'string' ||
-          input.password.length > 1024 || !equal(input.name.trim(), config.name) || !equal(input.code, config.code) ||
-          !equal(input.password, config.password)) {
+      const text = value => typeof value === 'string' && value.length <= 1024 ? value.trim() : ''
+      const username = text(input.username)
+      const wrong = [
+        ['User Name', username && username.length <= 50],
+        ['ADMIN_NAME', equal(text(input.name), config.name)],
+        ['ADMIN_SECRET_CODE', equal(text(input.code), config.code)],
+        ['ADMIN_PASSWORD', equal(text(input.password), config.password)]
+      ].filter(check => !check[1]).map(check => check[0])
+      if (wrong.length) {
+        console.warn('Login failed. Not matching:', wrong.join(', '))
         await new Promise(resolve => setTimeout(resolve, 1000))
         fail(401, 'Invalid login details.')
       }
       const expires = Date.now() + SESSION_SECONDS * 1000
-      setCookie(res, expires + '.' + sign(config, expires), SESSION_SECONDS)
+      const session = { u: input.username.trim().toLowerCase(), s: randomUUID(), e: expires }
+      await db(config, 'smmt_sessions?on_conflict=username', {
+        method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
+        body: JSON.stringify({ username: session.u, sid: session.s })
+      })
+      const payload = Buffer.from(JSON.stringify(session)).toString('base64url')
+      setCookie(res, payload + '.' + sign(config, payload), SESSION_SECONDS)
       return json(res, 200, { ok: true, name: config.name })
     }
     if (resource === 'session' && method === 'GET') {
@@ -194,6 +219,8 @@ export default async function handler(req, res) {
       catch (err) { if (err.status === 401 || err.status === 403) return json(res, 200, { signedIn: false }); throw err }
     }
     if (resource === 'logout' && method === 'POST') {
+      const session = readToken(req, config)
+      if (session) await db(config, sessionFilter(session), { method: 'DELETE' })
       setCookie(res, '', 0)
       return json(res, 200, { ok: true })
     }
@@ -214,11 +241,36 @@ export default async function handler(req, res) {
       }
       return json(res, 201, { folder: rows[0] })
     }
-    if (resource === 'delete-entry' && method === 'POST') {
+    if (resource === 'read-list' && method === 'POST') {
+      await admin(req, config)
+      return json(res, 200, await readList(await body(req)))
+    }
+    if (resource === 'history' && method === 'GET') {
+      await admin(req, config)
+      return json(res, 200, { items: await db(config, 'smmt_deleted_entries?select=id,data,deleted_by,deleted_at&order=deleted_at.desc&limit=200') })
+    }
+    if (resource === 'recover-entry' && method === 'POST') {
       await admin(req, config)
       const input = await body(req)
       if (!UUID.test(input.id || '')) fail(400, 'Invalid entry.')
+      const rows = await db(config, 'smmt_deleted_entries?id=eq.' + input.id + '&select=data')
+      if (!rows.length) fail(404, 'Already recovered.')
+      await db(config, 'smmt_entries?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates' }, body: JSON.stringify(rows[0].data) })
+      await db(config, 'smmt_deleted_entries?id=eq.' + input.id, { method: 'DELETE' })
+      return json(res, 200, { ok: true })
+    }
+    if (resource === 'delete-entry' && method === 'POST') {
+      const user = await admin(req, config)
+      const input = await body(req)
+      if (!UUID.test(input.id || '')) fail(400, 'Invalid entry.')
       await guardEntry(req, config, input.id)
+      const found = await db(config, 'smmt_entries?id=eq.' + input.id + '&select=*')
+      if (!found.length) fail(404, 'Entry not found.')
+      // Save the history copy first, so a failed save never loses the entry.
+      await db(config, 'smmt_deleted_entries?on_conflict=id', {
+        method: 'POST', headers: { Prefer: 'resolution=merge-duplicates' },
+        body: JSON.stringify({ id: input.id, folder_id: found[0].folder_id, data: found[0], deleted_by: user, deleted_at: new Date().toISOString() })
+      })
       const response = await request(config, '/rest/v1/smmt_entries?id=eq.' + input.id, {
         method: 'DELETE', headers: { Prefer: 'return=representation' }
       })
