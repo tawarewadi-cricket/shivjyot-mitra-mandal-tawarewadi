@@ -224,7 +224,7 @@ async function renderPhotos() {
 async function loadFolders() {
   const { folders } = await api('folders')
   state.folders = folders
-  if (!folders.some(f => f.id === state.folder)) state.folder = folders[0]?.id || ''
+  if (!folders.some(f => f.id === state.folder)) state.folder = ''
 }
 async function loadEntries() {
   const seq = ++entryRequest
@@ -351,7 +351,7 @@ document.querySelector('#photo-dialog').addEventListener('close', () => document
 function renderTables(target, home = false, recent = false) {
   target.replaceChildren()
   if (!recent && !state.folder) {
-    target.append(el('p', 'No folder created yet.', 'empty'))
+    target.append(el('p', 'Select a folder to see entries.', 'empty'))
     return
   }
   if (!recent) target.append(exportBar(state.folders.find(f => f.id === state.folder)?.name || 'folder', state.entries))
@@ -522,6 +522,7 @@ function renderLogin() {
       </form>
     </section>`
   // Inputs stay read-only until tapped, so the browser does not fill in the last user's login.
+  try { app.querySelector('[data-nosave][name=name]').value = localStorage.getItem('adminName') || '' } catch {}
   app.querySelectorAll('[data-nosave]').forEach(input => { input.onfocus = () => input.removeAttribute('readonly') })
   app.querySelector('form').onsubmit = async (event) => {
     event.preventDefault()
@@ -531,6 +532,7 @@ function renderLogin() {
     button.disabled = true
     try {
       await api('login', values)
+      try { localStorage.setItem('adminName', values.name) } catch {}
       state.signedIn = true
       state.message = ''
       render()
@@ -741,7 +743,7 @@ function renderAdmin() {
     </div>`
   setupPurgeControls()
   const select = app.querySelector('#folder-select')
-  if (!state.folders.length) select.append(new Option('Create a folder first', ''))
+  select.append(new Option(state.folders.length ? 'Select folder' : 'Create a folder first', ''))
   for (const folder of state.folders) select.append(new Option(folder.name, folder.id))
   select.value = state.folder
   select.onchange = async () => {
@@ -878,8 +880,8 @@ function renderAdmin() {
     try {
       const { folder } = await api('folders', { name: new FormData(form).get('name'), code: new FormData(form).get('code') })
       await loadFolders()
-      state.folder = folder.id
-      await loadEntries()
+      state.folder = ''
+      state.entries = []
       render()
       notify('Folder created.')
     } catch (err) { notify(err.message, true) }
@@ -932,6 +934,7 @@ function render() {
 window.addEventListener('hashchange', () => {
   state.message = ''
   if (!isAdmin()) state.homeFolder = ''
+  else { state.folder = ''; state.entries = [] }
   render()
 })
 async function init() {
@@ -954,3 +957,15 @@ async function init() {
   }
 }
 init()
+
+// Show 10 rows of a long table; the rest scroll inside the table.
+function limitRows() {
+  for (const wrap of document.querySelectorAll('.table-wrap')) {
+    const rows = wrap.querySelectorAll('tbody tr')
+    const height = rows.length > 10 ? Math.ceil(rows[9].getBoundingClientRect().bottom - wrap.getBoundingClientRect().top + wrap.scrollTop) + 1 : 0
+    const value = height > 1 ? height + 'px' : ''
+    if (wrap.style.maxHeight !== value) wrap.style.maxHeight = value
+  }
+}
+new MutationObserver(limitRows).observe(document.body, { childList: true, subtree: true })
+window.addEventListener('resize', limitRows)
